@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NumTrace-DF — Telecom OSINT &amp; Digital Forensics</title>
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-alt: #0f172a;
+      --border: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #2563eb;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header {
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 14px 24px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .tabs { display: flex; gap: 6px; padding: 12px 24px 0; max-width: 1400px; margin: 0 auto; flex-wrap: wrap; }
+    .tab-btn {
+      background: transparent; color: var(--muted); border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600;
+    }
+    .tab-btn.active { background: var(--surface); color: var(--text); border-color: #3b82f6; }
+    main { max-width: 1400px; margin: 16px auto 32px; padding: 0 24px; display: grid; grid-template-columns: repeat(12, 1fr); gap: 18px; }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 18px; }
+    .col-12 { grid-column: span 12; }
+    .col-8 { grid-column: span 8; }
+    .col-4 { grid-column: span 4; }
+    @media (max-width: 980px) { .col-8, .col-4 { grid-column: span 12; } }
+    h2 { font-size: 14px; margin: 0 0 12px 0; font-weight: 600; color: #e2e8f0; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+    input, button {
+      font-size: 13px; padding: 9px 12px; border-radius: 6px;
+      border: 1px solid #334155; background: var(--surface-alt); color: var(--text);
+    }
+    button { background: var(--accent); border-color: var(--accent); font-weight: 600; cursor: pointer; }
+    button.secondary { background: #1e293b; border-color: #334155; }
+    .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+    #graph-canvas { width: 100%; height: 420px; background: #070b14; border: 1px solid var(--border); border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .hidden { display: none; }
+    .inspector-box { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 6px; padding: 12px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <strong>NumTrace-DF</strong>
+      <span style="color:var(--muted); font-size:12px; margin-left:10px;">Telecom OSINT, CDR Link Analysis &amp; Forensics</span>
+    </div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <button class="secondary" onclick="exportReport('json')">Export JSON (SHA-256)</button>
+      <button onclick="exportReport('pdf')">Export PDF Report</button>
+    </div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab-btn active" onclick="switchTab('single', this)">Single Investigation &amp; Graph</button>
+    <button class="tab-btn" onclick="switchTab('social', this)">Social Login Footprint</button>
+    <button class="tab-btn" onclick="switchTab('batch', this)">Batch Enrichment (CSV/XLSX)</button>
+    <button class="tab-btn" onclick="switchTab('cdr', this)">CDR Link &amp; Night-Activity</button>
+    <button class="tab-btn" onclick="switchTab('audit', this)">Forensic Audit Ledger</button>
+  </div>
+
+  <!-- TAB 1: SINGLE INVESTIGATION & INTERACTIVE NODE GRAPH -->
+  <main id="tab-single">
+    <section class="panel col-12">
+      <form onsubmit="runInvestigation(event)" style="display:flex; flex-wrap:wrap; gap:12px; align-items:end;">
+        <div style="flex:2; min-width:200px;">
+          <label for="target-num">Target Phone Number</label>
+          <input id="target-num" type="text" value="+919876543210" class="mono" style="width:100%;" required />
+        </div>
+        <div style="width:85px;">
+          <label for="target-region">Region</label>
+          <input id="target-region" type="text" value="IN" class="mono" style="width:100%;" />
+        </div>
+        <div style="flex:1; min-width:160px;">
+          <label for="case-id">Case ID</label>
+          <input id="case-id" type="text" value="CASE-NTDF-2026" class="mono" style="width:100%;" />
+        </div>
+        <div style="flex:1; min-width:160px;">
+          <label for="investigator">Investigator Name</label>
+          <input id="investigator" type="text" value="Lead Examiner" style="width:100%;" />
+        </div>
+        <label style="display:flex; align-items:center; gap:6px; margin-bottom:10px; cursor:pointer;">
+          <input id="chk-hlr" type="checkbox" /> HLR/MNP Hook
+        </label>
+        <button type="submit">Investigate</button>
+      </form>
+    </section>
+
+    <section class="panel col-8">
+      <h2>Interactive Link-Analysis Graph (Click or Hover Any Node)</h2>
+      <div id="graph-canvas"></div>
+    </section>
+
+    <section class="panel col-4">
+      <h2>Node Forensic Inspector</h2>
+      <div id="node-inspector" class="inspector-box" style="margin-bottom:14px;">
+        Click or hover a node in the link-analysis graph to inspect carrier, HLR, breach, or CDR metrics.
+      </div>
+      <h2>Target Summary</h2>
+      <table>
+        <tbody id="single-summary-body"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <!-- TAB 2: BATCH CSV/XLSX ENRICHMENT -->
+  <main id="tab-batch" class="hidden">
+    <section class="panel col-12">
+      <h2>Bulk CSV / Excel (.xlsx) Phone Number Enrichment</h2>
+      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:14px;">
+        <input id="batch-file" type="file" accept=".csv,.xlsx" />
+        <button type="button" onclick="uploadBatch()">Run Batch Enrichment</button>
+        <button type="button" class="secondary" onclick="loadSampleBatch()">Load sample_numbers.csv</button>
+        <button type="button" class="secondary" onclick="downloadEnrichedCsv()">Download Enriched CSV</button>
+        <input id="batch-filter" type="text" placeholder="Filter carrier, country, risk..." oninput="renderBatchTable()" style="margin-left:auto;" />
+      </div>
+      <div id="batch-stats" class="mono" style="font-size:12px; color:var(--muted); margin-bottom:10px;"></div>
+      <div style="overflow-x:auto; max-height:420px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Input</th>
+              <th>Valid</th>
+              <th>E.164</th>
+              <th>Country</th>
+              <th>Original Carrier</th>
+              <th>HLR Status</th>
+              <th>Line Type</th>
+              <th>Risk</th>
+            </tr>
+          </thead>
+          <tbody id="batch-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- TAB 3: CDR LINK & NIGHT-ACTIVITY ANOMALY ANALYSIS -->
+  <main id="tab-cdr" class="hidden">
+    <section class="panel col-12">
+      <h2>Call Detail Record (CDR) Upload &amp; Night-Activity Detection (00:00–04:59)</h2>
+      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px;">
+        <input id="cdr-file" type="file" accept=".csv" />
+        <button type="button" onclick="uploadCdr()">Analyze CDR File</button>
+        <button type="button" class="secondary" onclick="loadSampleCdr()">Load sample_cdr.csv &amp; Plot Graph</button>
+      </div>
+      <div id="cdr-metrics" class="mono" style="font-size:12px; color:var(--muted); margin-bottom:14px;"></div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+        <div>
+          <h2>Night-Activity Anomalies (00:00–04:59)</h2>
+          <table>
+            <thead>
+              <tr><th>Number</th><th>Night Calls</th><th>Total</th><th>Ratio</th></tr>
+            </thead>
+            <tbody id="cdr-anomalies-body"></tbody>
+          </table>
+        </div>
+        <div>
+          <h2>Top Weighted Communication Edges</h2>
+          <table>
+            <thead>
+              <tr><th>Caller</th><th>Callee</th><th>Count</th><th>Duration</th></tr>
+            </thead>
+            <tbody id="cdr-edges-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- TAB 4: SQLITE FORENSIC AUDIT LEDGER -->
+  <main id="tab-audit" class="hidden">
+    <section class="panel col-12">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h2>Immutable-Style SQLite Forensic Audit Ledger (forensic_audit.db)</h2>
+        <div style="display:flex; gap:10px; align-items:center;">
+          <span id="chain-status" class="mono" style="font-size:12px;"></span>
+          <button type="button" class="secondary" onclick="refreshAudit()">Verify Hash Chain</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto; max-height:440px;">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>UTC Timestamp</th>
+              <th>Case ID</th>
+              <th>Investigator</th>
+              <th>Action</th>
+              <th>Target</th>
+              <th>Current SHA-256 Hash</th>
+            </tr>
+          </thead>
+          <tbody id="audit-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- TAB 5: SOCIAL MEDIA & ACCOUNT LOGIN PRESENCE -->
+  <main id="tab-social" class="hidden">
+    <section class="panel col-12">
+      <h2>Social Media &amp; App Login Footprint (Email, Username, Phone)</h2>
+      <form onsubmit="runSocialScan(event)" style="display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin-bottom:14px;">
+        <div style="flex:1; min-width:200px;">
+          <label for="sf-email">Email Address</label>
+          <input id="sf-email" type="email" placeholder="name@example.com" class="mono" style="width:100%;" />
+        </div>
+        <div style="flex:1; min-width:170px;">
+          <label for="sf-username">Username / Handle</label>
+          <input id="sf-username" type="text" value="octocat" class="mono" style="width:100%;" />
+        </div>
+        <div style="flex:1; min-width:170px;">
+          <label for="sf-phone">Phone Number (E.164)</label>
+          <input id="sf-phone" type="text" value="+919876543210" class="mono" style="width:100%;" />
+        </div>
+        <button type="submit">Check Social Apps</button>
+      </form>
+      <div id="sf-summary" class="mono" style="font-size:12px; color:var(--muted); margin-bottom:10px;"></div>
+      <div style="overflow-x:auto; max-height:420px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Platform</th>
+              <th>Category</th>
+              <th>Input</th>
+              <th>Status</th>
+              <th>Verification</th>
+              <th>Details</th>
+              <th>Link</th>
+            </tr>
+          </thead>
+          <tbody id="sf-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentFindings = [];
+    let currentCdrSummary = null;
+    let batchRows = [];
+    let enrichedCsvText = '';
+    let visNetwork = null;
+
+    function switchTab(name, btn) {
+      ['single', 'social', 'batch', 'cdr', 'audit'].forEach((t) => {
+        document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== name);
+      });
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      if (name === 'audit') refreshAudit();
+    }
+
+    function setInspector(title, detailsObj) {
+      const box = document.getElementById('node-inspector');
+      box.innerHTML = '';
+      const strong = document.createElement('div');
+      strong.style.fontWeight = '700';
+      strong.style.marginBottom = '6px';
+      strong.textContent = title;
+      box.appendChild(strong);
+      for (const [k, v] of Object.entries(detailsObj)) {
+        const line = document.createElement('div');
+        line.className = 'mono';
+        line.textContent = `${k}: ${v ?? 'N/A'}`;
+        box.appendChild(line);
+      }
+    }
+
+    function renderVisGraph(targetData, cdrData) {
+      const nodes = [];
+      const edges = [];
+      const nodeMeta = {};
+
+      if (targetData) {
+        const rootId = targetData.e164 || targetData.input_number;
+        const hlr = targetData.hlr_mnp || {};
+        const risk = targetData.risk || {};
+        const osint = targetData.osint || {};
+        const breach = osint.breach_exposure || {};
+
+        nodes.push({ id: rootId, label: rootId, color: '#2563eb', size: 24, font: { color: '#ffffff' } });
+        nodeMeta[rootId] = {
+          Type: 'Primary Target MSISDN',
+          Valid: targetData.is_valid_number,
+          LineType: targetData.line_type,
+          Timezones: (targetData.timezones || []).join(', ')
+        };
+
+        const addChild = (id, label, color, meta) => {
+          nodes.push({ id, label, color, size: 16, font: { color: '#e2e8f0' } });
+          edges.push({ from: rootId, to: id, color: { color: '#334155' } });
+          nodeMeta[id] = meta;
+        };
+
+        addChild('country', `Country: ${targetData.country_name || 'Unknown'}`, '#0f766e', {
+          ISO: targetData.iso_code, DialCode: targetData.dial_code, Circle: targetData.telecom_circle
+        });
+        addChild('carrier_orig', `Orig: ${targetData.original_carrier}`, '#475569', {
+          OriginalCarrier: targetData.original_carrier, LineType: targetData.line_type
+        });
+        addChild('carrier_hlr', `HLR: ${hlr.current_carrier || 'Offline'}`, hlr.is_ported ? '#d97706' : '#0369a1', {
+          Status: hlr.status_label, Ported: hlr.is_ported, LineStatus: hlr.line_status
+        });
+        addChild('risk', `Risk: ${risk.score}/100 (${risk.tier})`, risk.score >= 45 ? '#dc2626' : '#16a34a', {
+          Score: `${risk.score}/100`, Tier: risk.tier, Signals: (risk.signals || []).join('; ')
+        });
+        addChild('osint', `Breach Hits: ${breach.exposure_count ?? 0}`, (breach.exposure_count || 0) > 0 ? '#b91c1c' : '#334155', {
+          Source: breach.source, Categories: (breach.categories || []).join(', ') || 'None'
+        });
+      }
+
+      if (cdrData && cdrData.graph) {
+        const existingIds = new Set(nodes.map((n) => n.id));
+        for (const gn of cdrData.graph.nodes || []) {
+          if (!existingIds.has(gn.id)) {
+            nodes.push({
+              id: gn.id,
+              label: gn.label,
+              color: gn.group === 'night_anomaly' ? '#f59e0b' : gn.group === 'hub' ? '#2563eb' : '#16a34a',
+              size: gn.group === 'hub' ? 22 : 14,
+              font: { color: '#f8fafc' }
+            });
+            existingIds.add(gn.id);
+          }
+          nodeMeta[gn.id] = {
+            Role: gn.group, Degree: gn.degree, Outbound: gn.outbound, Inbound: gn.inbound,
+            NightCalls_00_04: gn.night_events, Carrier: gn.carrier, RiskScore: gn.risk_score
+          };
+        }
+        for (const ge of cdrData.graph.edges || []) {
+          edges.push({ from: ge.from, to: ge.to, label: ge.label, color: { color: '#475569' }, font: { color: '#94a3b8', size: 10 } });
+        }
+      }
+
+      const container = document.getElementById('graph-canvas');
+      if (typeof vis !== 'undefined' && vis.Network) {
+        visNetwork = new vis.Network(container, { nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) }, {
+          interaction: { hover: true },
+          physics: { stabilization: { iterations: 80 } }
+        });
+        visNetwork.on('selectNode', (params) => {
+          const id = params.nodes[0];
+          if (nodeMeta[id]) setInspector(`Node: ${id}`, nodeMeta[id]);
+        });
+        visNetwork.on('hoverNode', (params) => {
+          const id = params.node;
+          if (nodeMeta[id]) setInspector(`Node: ${id}`, nodeMeta[id]);
+        });
+      }
+    }
+
+    async function runInvestigation(e) {
+      if (e) e.preventDefault();
+      const resp = await fetch('/api/investigate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          number: document.getElementById('target-num').value,
+          region: document.getElementById('target-region').value,
+          case_id: document.getElementById('case-id').value,
+          investigator_name: document.getElementById('investigator').value,
+          enable_hlr: document.getElementById('chk-hlr').checked
+        })
+      });
+      const data = await resp.json();
+      currentFindings = [data];
+      const tbody = document.getElementById('single-summary-body');
+      tbody.innerHTML = '';
+      const rows = [
+        ['E.164', data.e164 || 'N/A'],
+        ['Country / Circle', `${data.country_name || 'Unknown'} (${data.telecom_circle || '-'})`],
+        ['Original Carrier', data.original_carrier],
+        ['HLR Status', `${data.hlr_mnp?.status_label} (${data.hlr_mnp?.current_carrier})`],
+        ['Risk Score', `${data.risk?.score}/100 (${data.risk?.tier})`],
+        ['Breach Exposure', `${data.osint?.breach_exposure?.exposure_count ?? 0} (${data.osint?.breach_exposure?.source})`]
+      ];
+      for (const [k, v] of rows) {
+        const tr = document.createElement('tr');
+        const td1 = document.createElement('td');
+        const td2 = document.createElement('td');
+        td1.textContent = k;
+        td2.textContent = v;
+        td2.className = 'mono';
+        tr.append(td1, td2);
+        tbody.appendChild(tr);
+      }
+      renderVisGraph(data, currentCdrSummary);
+    }
+
+    function renderBatchTable() {
+      const q = (document.getElementById('batch-filter').value || '').toLowerCase();
+      const tbody = document.getElementById('batch-body');
+      tbody.innerHTML = '';
+      const filtered = batchRows.filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q));
+      for (const r of filtered) {
+        const tr = document.createElement('tr');
+        [
+          r.input_number, String(r.is_valid_number), r.e164 || '—',
+          r.country_name || 'Unknown', r.original_carrier,
+          r.hlr_mnp?.status_label || 'OFFLINE', r.line_type,
+          `${r.risk?.score ?? 0}/100 (${r.risk?.tier || 'Low'})`
+        ].forEach((val) => {
+          const td = document.createElement('td');
+          td.textContent = val;
+          td.className = 'mono';
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      }
+    }
+
+    async function uploadBatch() {
+      const f = document.getElementById('batch-file').files[0];
+      if (!f) return;
+      const form = new FormData();
+      form.append('file', f);
+      form.append('case_id', document.getElementById('case-id').value);
+      form.append('investigator_name', document.getElementById('investigator').value);
+      const resp = await fetch('/api/batch', { method: 'POST', body: form });
+      const data = await resp.json();
+      batchRows = data.results || [];
+      currentFindings = batchRows;
+      enrichedCsvText = data.enriched_csv || '';
+      document.getElementById('batch-stats').textContent =
+        `Processed ${data.total_processed} | Valid ${data.valid_count} | Elevated Risk ${data.elevated_risk_count} | ${data.duration_ms} ms`;
+      renderBatchTable();
+    }
+
+    async function loadSampleBatch() {
+      const csvText = await (await fetch('/api/samples/sample_numbers.csv')).text();
+      const resp = await fetch('/api/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csv_text: csvText })
+      });
+      const data = await resp.json();
+      batchRows = data.results || [];
+      currentFindings = batchRows;
+      enrichedCsvText = data.enriched_csv || '';
+      document.getElementById('batch-stats').textContent =
+        `Sample Loaded: ${data.total_processed} targets | Valid ${data.valid_count} | Elevated Risk ${data.elevated_risk_count}`;
+      renderBatchTable();
+    }
+
+    function downloadEnrichedCsv() {
+      if (!enrichedCsvText) return;
+      const blob = new Blob([enrichedCsvText], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'numtrace_enriched_batch.csv'; a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function populateCdrView(data) {
+      currentCdrSummary = data;
+      document.getElementById('cdr-metrics').textContent =
+        `Records: ${data.total_cdr_records} | Unique Entities: ${data.unique_entities} | Hub: ${data.hub_entity} | Night Anomalies: ${(data.night_activity_anomalies || []).length}`;
+      const anomBody = document.getElementById('cdr-anomalies-body');
+      anomBody.innerHTML = '';
+      for (const a of data.night_activity_anomalies || []) {
+        const tr = document.createElement('tr');
+        [a.number, a.night_events, a.total_events, a.night_activity_ratio].forEach((val) => {
+          const td = document.createElement('td');
+          td.textContent = String(val);
+          td.className = 'mono';
+          tr.appendChild(td);
+        });
+        anomBody.appendChild(tr);
+      }
+      const edgeBody = document.getElementById('cdr-edges-body');
+      edgeBody.innerHTML = '';
+      for (const e of data.top_edges || []) {
+        const tr = document.createElement('tr');
+        [e.caller, e.callee, e.interaction_count, `${e.total_duration_sec}s`].forEach((val) => {
+          const td = document.createElement('td');
+          td.textContent = String(val);
+          td.className = 'mono';
+          tr.appendChild(td);
+        });
+        edgeBody.appendChild(tr);
+      }
+      renderVisGraph(currentFindings[0] || null, data);
+    }
+
+    async function uploadCdr() {
+      const f = document.getElementById('cdr-file').files[0];
+      if (!f) return;
+      const form = new FormData();
+      form.append('file', f);
+      const resp = await fetch('/api/cdr', { method: 'POST', body: form });
+      populateCdrView(await resp.json());
+    }
+
+    async function loadSampleCdr() {
+      const csvText = await (await fetch('/api/samples/sample_cdr.csv')).text();
+      const resp = await fetch('/api/cdr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csv_text: csvText })
+      });
+      populateCdrView(await resp.json());
+    }
+
+    async function refreshAudit() {
+      const data = await (await fetch('/api/audit?limit=40')).json();
+      const intact = data.integrity?.chain_intact;
+      document.getElementById('chain-status').textContent =
+        intact ? `Chain Verified (${data.integrity.total_entries} entries)` : 'CHAIN TAMPER DETECTED';
+      const tbody = document.getElementById('audit-body');
+      tbody.innerHTML = '';
+      for (const ev of data.events || []) {
+        const tr = document.createElement('tr');
+        [
+          ev.id, ev.utc_timestamp.slice(0, 19), ev.case_id,
+          ev.investigator_name, ev.action_type, ev.target_query, ev.current_hash.slice(0, 18) + '...'
+        ].forEach((val) => {
+          const td = document.createElement('td');
+          td.textContent = String(val);
+          td.className = 'mono';
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      }
+    }
+
+    async function exportReport(format) {
+      const caseId = document.getElementById('case-id').value || 'CASE-NTDF-2026';
+      const investigator = document.getElementById('investigator').value || 'Forensic Examiner';
+      const resp = await fetch('/api/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          format,
+          case_id: caseId,
+          investigator_name: investigator,
+          findings: currentFindings,
+          cdr_summary: currentCdrSummary
+        })
+      });
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `${caseId}.${format}`; a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    async function runSocialScan(e) {
+      if (e) e.preventDefault();
+      const summaryEl = document.getElementById('sf-summary');
+      summaryEl.textContent = 'Scanning public platforms...';
+      const resp = await fetch('/api/social-footprint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: document.getElementById('sf-email').value,
+          username: document.getElementById('sf-username').value,
+          phone: document.getElementById('sf-phone').value,
+          case_id: document.getElementById('case-id').value,
+          investigator_name: document.getElementById('investigator').value
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        summaryEl.textContent = data.error || 'Social footprint request failed.';
+        return;
+      }
+      const s = data.summary || {};
+      summaryEl.textContent =
+        `Checked: ${s.total_checked} | Found: ${s.found_count} | Not Found: ${s.not_found_count} | Manual Pivot: ${s.manual_pivot_count}`;
+      const tbody = document.getElementById('sf-body');
+      tbody.innerHTML = '';
+      for (const r of data.results || []) {
+        const tr = document.createElement('tr');
+        [r.platform, r.category, r.input_type, r.status, r.confidence, r.details].forEach((val) => {
+          const td = document.createElement('td');
+          td.textContent = String(val ?? '');
+          tr.appendChild(td);
+        });
+        const linkTd = document.createElement('td');
+        if (r.profile_url) {
+          const a = document.createElement('a');
+          a.href = r.profile_url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.style.color = '#60a5fa';
+          a.textContent = 'Open';
+          linkTd.appendChild(a);
+        } else {
+          linkTd.textContent = '—';
+        }
+        tr.appendChild(linkTd);
+        tbody.appendChild(tr);
+      }
+    }
+
+    runInvestigation();
+  </script>
+</body>
+</html>

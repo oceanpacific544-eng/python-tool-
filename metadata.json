@@ -1,0 +1,6 @@
+{
+  "name": "TraceGrid — Phone Number Forensics & OSINT Analyzer",
+  "description": "Cross-platform telecommunications forensics, metadata extraction, regional geolocation mapping, batch CSV/JSON stream parsing, and SHA-256 chain-of-custody reporting workbench.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
